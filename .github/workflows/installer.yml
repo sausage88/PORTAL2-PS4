@@ -1,0 +1,56 @@
+# Builds the installer (installer/portal2_install.py) as one file that needs no Python, and attaches it to the
+# release when a release is published. By hand: Actions > Installer > Run workflow, with the tag of an existing
+# release (e.g. v1.22) to attach the files to it, or empty to get them only as an artifact.
+name: Installer
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to attach the installers to (empty = artifact only)
+        required: false
+        default: ''
+permissions:
+  contents: write
+env:
+  NAME: PORTAL2-PS4-Installer
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - os: windows-latest
+            file: Windows.exe
+          - os: macos-15
+            file: Mac.zip
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install pyinstaller==6.11.1
+      - run: pyinstaller --onefile --console --name "$NAME" installer/portal2_install.py
+      - name: Package
+        run: |
+          mkdir out
+          if [ "$RUNNER_OS" = Windows ]; then
+            cp "dist/$NAME.exe" "out/$NAME-${{ matrix.file }}"
+          else
+            # zip keeps the executable bit, which a plain download loses
+            (cd dist && zip -q "../out/$NAME-${{ matrix.file }}" "$NAME")
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.NAME }}-${{ matrix.os }}
+          path: out/*
+      - name: Attach to the release
+        if: github.event_name == 'release' || inputs.tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: gh release upload "$TAG" out/* --clobber --repo "$GITHUB_REPOSITORY"
